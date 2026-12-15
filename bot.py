@@ -757,7 +757,8 @@ async def addvideo_start(update: Update, context: CallbackContext):
     print(f"🎬 /addvideo boshlandi (admin: {update.effective_user.id})")
     await update.message.reply_text(
         "📹 <b>Videoni yuboring</b>\n\n"
-        "💡 Video yoki File sifatida yuboring.",
+        "💡 Video, File yoki GIF sifatida yuboring.\n"
+        "💡 Kodni video caption'iga ham yozishingiz mumkin.",
         parse_mode="HTML"
     )
     return WAITING_FOR_VIDEO
@@ -770,12 +771,23 @@ async def addvideo_video(update: Update, context: CallbackContext):
     if msg.video:
         file_id = msg.video.file_id
         print(f"📹 Video qabul qilindi (video): {file_id[:20]}...")
-    elif msg.document and msg.document.mime_type and msg.document.mime_type.startswith("video/"):
-        file_id = msg.document.file_id
-        print(f"📹 Video qabul qilindi (document): {file_id[:20]}...")
+    elif msg.document:
+        # Mime type tekshiruvi yumshatildi — ba'zi videolar mime_type'siz keladi
+        mime = (msg.document.mime_type or "").lower()
+        if mime.startswith("video/") or not mime:
+            file_id = msg.document.file_id
+            print(f"📹 Video qabul qilindi (document): {file_id[:20]}...")
+        else:
+            await msg.reply_text(
+                "❌ Bu video fayl emas. Iltimos, video yuboring."
+            )
+            return WAITING_FOR_VIDEO
     elif msg.animation:
         file_id = msg.animation.file_id
         print(f"📹 GIF qabul qilindi: {file_id[:20]}...")
+    elif msg.video_note:
+        file_id = msg.video_note.file_id
+        print(f"📹 Video note qabul qilindi: {file_id[:20]}...")
     else:
         await msg.reply_text(
             "❌ Iltimos, video fayl yuboring.\n\n"
@@ -785,6 +797,25 @@ async def addvideo_video(update: Update, context: CallbackContext):
         return WAITING_FOR_VIDEO
 
     context.user_data['file_id'] = file_id
+
+    # Agar video caption'ida kod bo'lsa — darhol qabul qilamiz
+    caption = (msg.caption or "").strip()
+    if caption:
+        code = caption.lstrip("/")
+        if code.isascii() and code.isdigit():
+            existing = await get_video(code)
+            if existing:
+                await msg.reply_text(
+                    f"⚠️ {code} kodi mavjud. Boshqa kod kiriting:"
+                )
+            else:
+                context.user_data['code'] = code
+                await msg.reply_text(
+                    f"✍️ Kod: <b>{code}</b>\n\nEndi tavsif yozing yoki /skip yuboring:",
+                    parse_mode="HTML"
+                )
+                return WAITING_FOR_DESCRIPTION
+
     await msg.reply_text("🔢 Kod kiriting (faqat raqamlar):")
     return WAITING_FOR_CUSTOM_CODE
 
