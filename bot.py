@@ -105,10 +105,10 @@ if not RENDER_EXTERNAL_HOSTNAME:
 WEBHOOK_URL = f"https://{RENDER_EXTERNAL_HOSTNAME}{WEBHOOK_PATH}"
 
 # ======================== Bot sozlamalari ========================
-BOT_USERNAME = "Kino_kanal_uzbekbot"
-CHANNEL_USERNAME = "@kino_kanal_u7bek"
-CHANNEL_URL = "https://t.me/kino_kanal_u7bek"
-INSTAGRAM_URL = "https://www.instagram.com/kino_kanal_uzbek"
+BOT_USERNAME = ""
+CHANNEL_USERNAME = ""
+CHANNEL_URL = ""
+INSTAGRAM_URL = ""
 
 
 # ======================== SELF-PING ========================
