@@ -1174,8 +1174,8 @@ async def handle_code(update: Update, context: CallbackContext):
             await update.message.reply_text("❌ Video yuborishda xatolik yuz berdi.")
             return
         links_msg = (
-            f"📱 Instagram: https://www.instagram.com/kino_kanal_uzbek?dlrf=Y2U4eDZ5NGZmcnE2&utm_source=qr{INSTAGRAM_URL}\n"
-            f"📣 Kino kanal: @kino_kanal_u7bek{CHANNEL_USERNAME}"
+            f"📱 Instagram: {INSTAGRAM_URL}\n"
+            f"📣 Kino kanal: {CHANNEL_USERNAME}"
         )
         await update.message.reply_text(links_msg)
         safe_task(send_ad(context.bot, user_id))
