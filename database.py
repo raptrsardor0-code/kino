@@ -30,6 +30,8 @@ async def init_db():
         ''')
 
         # ----- MIGRATION: eski TIMESTAMP → TIMESTAMPTZ -----
+        # Agar jadval allaqachon TIMESTAMP (bez tz) bo'lsa, uni TIMESTAMPTZ ga o'tkazamiz.
+        # AT TIME ZONE 'UTC' — mavjud qiymatlarni UTC deb talqin qiladi (Render UTC da ishlaydi).
         await conn.execute('''
             DO $$
             BEGIN
@@ -49,19 +51,13 @@ async def init_db():
             END $$;
         ''')
 
-        # ----- Videolar (file_type bilan) -----
+        # ----- Videolar -----
         await conn.execute('''
             CREATE TABLE IF NOT EXISTS videos (
                 code TEXT PRIMARY KEY,
                 file_id TEXT NOT NULL,
-                description TEXT,
-                file_type TEXT DEFAULT 'video'
+                description TEXT
             )
-        ''')
-
-        # MIGRATION: mavjud videos jadvaliga file_type ustunini qo'shish
-        await conn.execute('''
-            ALTER TABLE videos ADD COLUMN IF NOT EXISTS file_type TEXT DEFAULT 'video'
         ''')
 
         # ----- Referallar -----
@@ -129,6 +125,11 @@ async def init_db():
 # ======================== Foydalanuvchilar ========================
 
 async def register_user_start(user_id: int, referral_code: str = None):
+    """
+    Yangi foydalanuvchini qo'shadi yoki mavjudning last_activity ni yangilaydi.
+    ON CONFLICT bilan race condition yo'q.
+    Referal faqat YANGI foydalanuvchi qo'shilganda hisoblanadi.
+    """
     async with pool.acquire() as conn:
         async with conn.transaction():
             inserted = await conn.fetchval(
@@ -141,12 +142,17 @@ async def register_user_start(user_id: int, referral_code: str = None):
                 user_id, referral_code
             )
             if inserted:
+                # Yangi foydalanuvchi — referal hisoblash
                 if referral_code:
+                    # referrals.code bo'yicha (admin yaratgan havola)
                     await conn.execute(
                         "UPDATE referrals SET count = count + 1 WHERE code = $1",
                         referral_code
                     )
+                # Agar referral_code raqam bo'lsa (foydalanuvchi ID si) — hech narsa qilmaymiz,
+                # chunki get_user_referral_count referred_by bo'yicha hisoblaydi.
             else:
+                # Mavjud — faqat last_activity
                 await conn.execute(
                     "UPDATE users SET last_activity = NOW() WHERE user_id = $1",
                     user_id
@@ -154,6 +160,8 @@ async def register_user_start(user_id: int, referral_code: str = None):
 
 
 async def update_last_activity(user_id: int):
+    """Har qanday xabar/komanda kelganda last_activity ni yangilaydi.
+    Mavjud bo'lmagan foydalanuvchi uchun hech narsa qilmaydi (xavfsiz)."""
     async with pool.acquire() as conn:
         await conn.execute(
             "UPDATE users SET last_activity = NOW() WHERE user_id = $1",
@@ -162,6 +170,10 @@ async def update_last_activity(user_id: int):
 
 
 async def get_user_referral_count(user_id):
+    """Foydalanuvchi qancha odam qo'shganini qaytaradi.
+    - referred_by = str(user_id) — foydalanuvchi ID si orqali kelganlar
+    - referrals.code = str(user_id) — admin yaratgan havola orqali kelganlar (agar code user_id bo'lsa)
+    """
     async with pool.acquire() as conn:
         count = await conn.fetchval(
             "SELECT COUNT(*) FROM users WHERE referred_by = $1::text",
@@ -180,6 +192,7 @@ async def get_total_users():
 
 
 async def get_today_users():
+    """Bugun (Toshkent vaqti bo'yicha 00:00 dan hozirgacha) qo'shilganlar."""
     async with pool.acquire() as conn:
         return await conn.fetchval(
             "SELECT COUNT(*) FROM users "
@@ -189,6 +202,7 @@ async def get_today_users():
 
 
 async def get_week_users():
+    """Oxirgi 7 kun (aylanma) ichida qo'shilganlar."""
     async with pool.acquire() as conn:
         return await conn.fetchval(
             "SELECT COUNT(*) FROM users WHERE first_start >= NOW() - INTERVAL '7 days'"
@@ -196,6 +210,7 @@ async def get_week_users():
 
 
 async def get_active_users_last_24h():
+    """Oxirgi 24 soat (aylanma) ichida faol bo'lganlar."""
     async with pool.acquire() as conn:
         return await conn.fetchval(
             "SELECT COUNT(*) FROM users WHERE last_activity >= NOW() - INTERVAL '24 hours'"
@@ -210,27 +225,22 @@ async def get_all_user_ids():
 
 # ======================== Videolar ========================
 
-async def add_video(code: str, file_id: str, description: str = "", file_type: str = "video"):
+async def add_video(code: str, file_id: str, description: str = ""):
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO videos (code, file_id, description, file_type) "
-            "VALUES ($1, $2, $3, $4) "
-            "ON CONFLICT (code) DO UPDATE SET "
-            "file_id = EXCLUDED.file_id, "
-            "description = EXCLUDED.description, "
-            "file_type = EXCLUDED.file_type",
-            code, file_id, description, file_type
+            "INSERT INTO videos (code, file_id, description) VALUES ($1, $2, $3) "
+            "ON CONFLICT (code) DO UPDATE SET file_id = EXCLUDED.file_id, "
+            "description = EXCLUDED.description",
+            code, file_id, description
         )
 
 
 async def get_video(code: str):
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT file_id, description, file_type FROM videos WHERE code = $1", code
+            "SELECT file_id, description FROM videos WHERE code = $1", code
         )
-        if not row:
-            return None
-        return (row["file_id"], row["description"], row["file_type"] or "video")
+        return (row["file_id"], row["description"]) if row else None
 
 
 async def delete_video(code: str):
@@ -240,10 +250,8 @@ async def delete_video(code: str):
 
 async def list_all_videos():
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT code, description, file_type FROM videos ORDER BY code"
-        )
-        return [(r["code"], r["description"], r["file_type"] or "video") for r in rows]
+        rows = await conn.fetch("SELECT code, description FROM videos ORDER BY code")
+        return [(r["code"], r["description"]) for r in rows]
 
 
 # ======================== Referallar ========================
@@ -305,6 +313,7 @@ async def increment_ad_count():
 # ======================== Majburiy obuna ========================
 
 async def get_active_mandatory_subs():
+    """Faqat faol va limiti tugamagan obunalar."""
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             "SELECT id, type, identifier, limit_count, current_count, chat_id "
@@ -335,6 +344,8 @@ async def is_user_completed_sub(user_id: int, sub_id: int) -> bool:
 
 
 async def mark_user_completed_sub(user_id: int, sub_id: int) -> bool:
+    """Foydalanuvchini obunani bajargan deb belgilaydi.
+    Qaytaradi: True — limit tugadi (is_active=0 qilindi), False — aks holda."""
     async with pool.acquire() as conn:
         async with conn.transaction():
             inserted = await conn.fetchval(
@@ -381,6 +392,7 @@ async def set_user_completed_sub(user_id: int, sub_id: int, completed: bool = Tr
 
 async def add_mandatory_subscription(sub_type: str, identifier: str,
                                      limit_count: int, chat_id: int = None):
+    """Bir xil identifier mavjud bo'lsa, qayta qo'shmaydi."""
     async with pool.acquire() as conn:
         existing = await conn.fetchval(
             "SELECT id FROM mandatory_subscriptions WHERE identifier = $1",
