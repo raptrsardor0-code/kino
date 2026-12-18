@@ -31,7 +31,6 @@ load_dotenv()
 
 # ======================== safe_task ========================
 def safe_task(coro):
-    """Background tasklarni xavfsiz ishga tushirish va xatolarni log qilish"""
     task = asyncio.create_task(coro)
 
     def _log_exc(t):
@@ -48,11 +47,10 @@ def safe_task(coro):
 _mandatory_cache = {"data": None, "timestamp": 0, "ttl": 60}
 _ad_cache = {"data": None, "timestamp": 0, "ttl": 120}
 _last_activity_cache = {}
-ACTIVITY_UPDATE_INTERVAL = 300  # 5 daqiqa
+ACTIVITY_UPDATE_INTERVAL = 300
 
-# Reklama rate-limit (har bir foydalanuvchi uchun)
 _ad_sent_cache = {}
-AD_SEND_INTERVAL = 3600  # 1 soat
+AD_SEND_INTERVAL = 3600
 
 
 async def get_cached_mandatory_subs():
@@ -97,12 +95,20 @@ WAITING_BROADCAST = 3
 WAITING_REF_NAME = 4
 WAITING_AD_CONTENT = 5
 
-# ======================== Webhook ========================
+# ======================== Webhook — HIMOYALANGAN ========================
 WEBHOOK_PATH = "/webhook"
+
 RENDER_EXTERNAL_HOSTNAME = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 if not RENDER_EXTERNAL_HOSTNAME:
-    raise ValueError("RENDER_EXTERNAL_HOSTNAME topilmadi")
-WEBHOOK_URL = f"https://{RENDER_EXTERNAL_HOSTNAME}{WEBHOOK_PATH}"
+    # Zaxira variantlar
+    RENDER_EXTERNAL_HOSTNAME = os.environ.get("WEBHOOK_HOST", "")
+if not RENDER_EXTERNAL_HOSTNAME:
+    # Render avtomatik bermasa, PORT va boshqa belgilardan foydalanib bo'lmaydi —
+    # lekin botni yiqitmaslik uchun bo'sh qoldiramiz va keyin tekshiramiz
+    print("⚠️ RENDER_EXTERNAL_HOSTNAME topilmadi! WEBHOOK_HOST env'ini qo'shing.")
+    WEBHOOK_URL = ""
+else:
+    WEBHOOK_URL = f"https://{RENDER_EXTERNAL_HOSTNAME}{WEBHOOK_PATH}"
 
 # ======================== Bot sozlamalari ========================
 BOT_USERNAME = ""
@@ -113,6 +119,8 @@ INSTAGRAM_URL = ""
 
 # ======================== SELF-PING ========================
 async def self_ping():
+    if not RENDER_EXTERNAL_HOSTNAME:
+        return
     await asyncio.sleep(30)
     ping_count = 0
     while True:
@@ -132,6 +140,9 @@ async def webhook_watchdog():
         await asyncio.sleep(240)
         if bot_application is None:
             print("⚠️ Watchdog: bot_application hali None")
+            continue
+        if not WEBHOOK_URL:
+            print("⚠️ Watchdog: WEBHOOK_URL bo'sh, o'tkazib yuborildi")
             continue
         try:
             info = await bot_application.bot.get_webhook_info()
@@ -369,7 +380,6 @@ async def show_mandatory_subs(update: Update, context: CallbackContext):
     return False
 
 
-# ======================== Majburiy obuna tekshiruvi ========================
 async def check_and_handle_mandatory_subs(update: Update, context: CallbackContext):
     user_id = update.effective_user.id
     cache_key = "sub_check_cache"
@@ -443,7 +453,6 @@ async def check_and_handle_mandatory_subs(update: Update, context: CallbackConte
         return False
 
 
-# ======================== Callback: obunani tasdiqlash ========================
 async def confirm_all_subs_callback(update: Update, context: CallbackContext):
     query = update.callback_query
     try:
@@ -452,6 +461,7 @@ async def confirm_all_subs_callback(update: Update, context: CallbackContext):
         print(f"query.answer xatosi: {e}")
 
     user_id = update.effective_user.id
+
     context.user_data.pop("sub_check_cache", None)
     context.user_data.pop("sub_check_time", None)
 
@@ -543,6 +553,7 @@ async def confirm_all_subs_callback(update: Update, context: CallbackContext):
         print(f"edit_message_text xatosi: {e}")
 
     context.user_data.pop("mandatory_msg_id", None)
+
     await start_after_subs(update, context)
 
 
@@ -585,7 +596,7 @@ async def start(update: Update, context: CallbackContext):
     await start_after_subs(update, context)
 
 
-# ======================== Referal (foydalanuvchi) ========================
+# ======================== Referal ========================
 async def referral(update: Update, context: CallbackContext):
     user_id = update.effective_user.id
     if await check_and_handle_mandatory_subs(update, context):
@@ -651,7 +662,6 @@ async def stats(update: Update, context: CallbackContext):
     )
 
 
-# ======================== Foydalanuvchi referallari (admin) ========================
 async def userref(update: Update, context: CallbackContext):
     if update.effective_user.id != ADMIN_ID:
         return
@@ -733,8 +743,7 @@ async def addvideo_start(update: Update, context: CallbackContext):
     print(f"🎬 /addvideo boshlandi (admin: {update.effective_user.id})")
     await update.message.reply_text(
         "📹 <b>Videoni yuboring</b>\n\n"
-        "💡 Video, File (katta fayl) yoki GIF sifatida yuboring.\n"
-        "💡 Kodni video caption'iga ham yozishingiz mumkin.",
+        "💡 Video yoki File sifatida yuboring.",
         parse_mode="HTML"
     )
     return WAITING_FOR_VIDEO
@@ -747,16 +756,12 @@ async def addvideo_video(update: Update, context: CallbackContext):
     if msg.video:
         file_id = msg.video.file_id
         print(f"📹 Video qabul qilindi (video): {file_id[:20]}...")
-    elif msg.document:
-        # 1.68 GB kabi katta kinolar Document (File) bo'lib keladi, mime_type bo'lmaydi
+    elif msg.document and msg.document.mime_type and msg.document.mime_type.startswith("video/"):
         file_id = msg.document.file_id
         print(f"📹 Video qabul qilindi (document): {file_id[:20]}...")
     elif msg.animation:
         file_id = msg.animation.file_id
         print(f"📹 GIF qabul qilindi: {file_id[:20]}...")
-    elif msg.video_note:
-        file_id = msg.video_note.file_id
-        print(f"📹 Video note qabul qilindi: {file_id[:20]}...")
     else:
         await msg.reply_text(
             "❌ Iltimos, video fayl yuboring.\n\n"
@@ -766,31 +771,11 @@ async def addvideo_video(update: Update, context: CallbackContext):
         return WAITING_FOR_VIDEO
 
     context.user_data['file_id'] = file_id
-
-    # Agar video caption'ida kod bo'lsa — darhol qabul qilamiz
-    caption = (msg.caption or "").strip()
-    if caption:
-        code = caption.lstrip("/")
-        if code.isascii() and code.isdigit():
-            existing = await get_video(code)
-            if existing:
-                await msg.reply_text(
-                    f"⚠️ {code} kodi mavjud. Boshqa kod kiriting:"
-                )
-            else:
-                context.user_data['code'] = code
-                await msg.reply_text(
-                    f"✍️ Kod: <b>{code}</b>\n\nEndi tavsif yozing yoki /skip yuboring:",
-                    parse_mode="HTML"
-                )
-                return WAITING_FOR_DESCRIPTION
-
     await msg.reply_text("🔢 Kod kiriting (faqat raqamlar):")
     return WAITING_FOR_CUSTOM_CODE
 
 
 async def addvideo_wrong_file(update: Update, context: CallbackContext):
-    """Faqat matn yoki boshqa narsa yuborilsa."""
     await update.message.reply_text(
         "❌ Iltimos, video yuboring (Video yoki File sifatida)."
     )
@@ -1217,6 +1202,7 @@ async def main():
     global bot_application
     await init_db()
 
+    # Doimiy obunalarni qo'shish
     existing_subs = await list_mandatory_subscriptions()
     existing_identifiers = [s["identifier"] for s in existing_subs]
     for sub in PERMANENT_MANDATORY_SUBS:
@@ -1250,21 +1236,12 @@ async def main():
         CallbackQueryHandler(confirm_all_subs_callback, pattern="^confirm_all_subs$")
     )
 
-    # ======================== addvideo ConversationHandler ========================
     conv_handler = ConversationHandler(
-        entry_points=[
-            CommandHandler("addvideo", addvideo_start, filters=private_filter),
-            # /addvideo bilan birga video kelsa ham darhol qabul qilish
-            MessageHandler(
-                (filters.VIDEO | filters.Document.ALL | filters.ANIMATION) & private_filter,
-                addvideo_video
-            )
-        ],
+        entry_points=[CommandHandler("addvideo", addvideo_start, filters=private_filter)],
         states={
             WAITING_FOR_VIDEO: [
-                # Document.VIDEO o'rniga Document.ALL — katta fayllar mime_type'siz keladi
                 MessageHandler(
-                    (filters.VIDEO | filters.Document.ALL | filters.ANIMATION | filters.VIDEO_NOTE) & private_filter,
+                    (filters.VIDEO | filters.Document.VIDEO | filters.ANIMATION) & private_filter,
                     addvideo_video
                 ),
                 MessageHandler(
@@ -1290,7 +1267,6 @@ async def main():
     )
     bot_application.add_handler(conv_handler)
 
-    # ======================== broadcast ConversationHandler ========================
     broadcast_conv = ConversationHandler(
         entry_points=[CommandHandler("broadcast", broadcast_start, filters=private_filter)],
         states={
@@ -1305,7 +1281,6 @@ async def main():
     )
     bot_application.add_handler(broadcast_conv)
 
-    # ======================== createref ConversationHandler ========================
     ref_conv = ConversationHandler(
         entry_points=[CommandHandler("createref", createref_start, filters=private_filter)],
         states={
@@ -1320,7 +1295,6 @@ async def main():
     )
     bot_application.add_handler(ref_conv)
 
-    # ======================== setad ConversationHandler ========================
     ad_conv = ConversationHandler(
         entry_points=[CommandHandler("setad", setad_start, filters=private_filter)],
         states={
@@ -1335,12 +1309,11 @@ async def main():
     )
     bot_application.add_handler(ad_conv)
 
-    # Oxirgi handler (kod yuborish)
     bot_application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND & private_filter, handle_code)
     )
 
-    # ======================== Retry bilan initialize ========================
+    # ======================== Initialize ========================
     max_retries = 10
     for attempt in range(1, max_retries + 1):
         try:
@@ -1357,38 +1330,42 @@ async def main():
             print(f"⏳ {wait} soniyadan keyin qayta urinish...")
             await asyncio.sleep(wait)
 
-    # ======================== Retry bilan webhook ========================
-    for attempt in range(1, 6):
+    # ======================== Webhook ========================
+    if WEBHOOK_URL:
+        for attempt in range(1, 6):
+            try:
+                await bot_application.bot.set_webhook(
+                    url=WEBHOOK_URL,
+                    drop_pending_updates=True,
+                    allowed_updates=["message", "callback_query"]
+                )
+                print(f"✅ Webhook o'rnatildi: {WEBHOOK_URL}")
+                break
+            except Exception as e:
+                print(f"⚠️ Webhook xatosi ({attempt}/5): {e}")
+                if attempt == 5:
+                    print("❌ Webhook o'rnatib bo'lmadi, lekin bot davom etadi")
+                await asyncio.sleep(5)
+
         try:
-            await bot_application.bot.set_webhook(
-                url=WEBHOOK_URL,
-                drop_pending_updates=True,
-                allowed_updates=["message", "callback_query"]
-            )
-            print("✅ Webhook o'rnatildi")
-            break
+            info = await bot_application.bot.get_webhook_info()
+            print(f"📡 Webhook URL: {info.url}")
+            print(f"📡 Pending updates: {info.pending_update_count}")
+            if info.last_error_message:
+                print(f"⚠️ Oxirgi xato: {info.last_error_message}")
+            else:
+                print("✅ Webhook xatosiz ishlayapti")
         except Exception as e:
-            print(f"⚠️ Webhook xatosi ({attempt}/5): {e}")
-            if attempt == 5:
-                raise
-            await asyncio.sleep(5)
+            print(f"⚠️ Webhook info xatosi: {e}")
+    else:
+        print("⚠️ WEBHOOK_URL bo'sh — webhook o'rnatilmadi!")
 
-    try:
-        info = await bot_application.bot.get_webhook_info()
-        print(f"📡 Webhook URL: {info.url}")
-        print(f"📡 Pending updates: {info.pending_update_count}")
-        if info.last_error_message:
-            print(f"⚠️ Oxirgi xato: {info.last_error_message}")
-        else:
-            print("✅ Webhook xatosiz ishlayapti")
-    except Exception as e:
-        print(f"⚠️ Webhook info xatosi: {e}")
-
-    # ======================== SELF-PING + WATCHDOG ========================
+    # ======================== Background tasks ========================
     asyncio.create_task(self_ping())
     asyncio.create_task(webhook_watchdog())
     print("💓 Self-ping (1 daqiqa) va watchdog (4 daqiqa) ishga tushdi")
 
+    # ======================== Starlette app ========================
     starlette_app = Starlette(debug=False, routes=[
         Route(WEBHOOK_PATH, webhook_handler, methods=["POST"]),
         Route("/healthcheck", healthcheck, methods=["GET"]),
@@ -1396,9 +1373,17 @@ async def main():
     ])
 
     port = int(os.environ.get("PORT", 8080))
-    print(f"✅ Bot ishga tushdi, webhook: {WEBHOOK_URL}")
+    print(f"🚀 Server ishga tushmoqda: host=0.0.0.0, port={port}")
+    print(f"✅ Bot tayyor, webhook: {WEBHOOK_URL}")
+
     import uvicorn
-    config = uvicorn.Config(starlette_app, host="0.0.0.0", port=port, log_level="info")
+    config = uvicorn.Config(
+        starlette_app,
+        host="0.0.0.0",
+        port=port,
+        log_level="info",
+        access_log=False,
+    )
     server = uvicorn.Server(config)
 
     try:
