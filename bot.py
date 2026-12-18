@@ -50,7 +50,6 @@ _ad_cache = {"data": None, "timestamp": 0, "ttl": 120}
 _last_activity_cache = {}
 ACTIVITY_UPDATE_INTERVAL = 300  # 5 daqiqa
 
-# Reklama rate-limit (har bir foydalanuvchi uchun)
 _ad_sent_cache = {}
 AD_SEND_INTERVAL = 3600  # 1 soat
 
@@ -743,19 +742,23 @@ async def addvideo_start(update: Update, context: CallbackContext):
 async def addvideo_video(update: Update, context: CallbackContext):
     msg = update.message
     file_id = None
+    file_type = None
 
     if msg.video:
         file_id = msg.video.file_id
+        file_type = "video"
         print(f"📹 Video qabul qilindi (video): {file_id[:20]}...")
     elif msg.document:
-        # 1.68 GB kabi katta kinolar Document (File) bo'lib keladi, mime_type bo'lmaydi
         file_id = msg.document.file_id
+        file_type = "document"
         print(f"📹 Video qabul qilindi (document): {file_id[:20]}...")
     elif msg.animation:
         file_id = msg.animation.file_id
+        file_type = "animation"
         print(f"📹 GIF qabul qilindi: {file_id[:20]}...")
     elif msg.video_note:
         file_id = msg.video_note.file_id
+        file_type = "video_note"
         print(f"📹 Video note qabul qilindi: {file_id[:20]}...")
     else:
         await msg.reply_text(
@@ -766,8 +769,8 @@ async def addvideo_video(update: Update, context: CallbackContext):
         return WAITING_FOR_VIDEO
 
     context.user_data['file_id'] = file_id
+    context.user_data['file_type'] = file_type
 
-    # Agar video caption'ida kod bo'lsa — darhol qabul qilamiz
     caption = (msg.caption or "").strip()
     if caption:
         code = caption.lstrip("/")
@@ -790,37 +793,35 @@ async def addvideo_video(update: Update, context: CallbackContext):
 
 
 async def addvideo_wrong_file(update: Update, context: CallbackContext):
-    """Faqat matn yoki boshqa narsa yuborilsa."""
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         "❌ Iltimos, video yuboring (Video yoki File sifatida)."
     )
     return WAITING_FOR_VIDEO
 
 
 async def addvideo_custom_code(update: Update, context: CallbackContext):
-    if not update.message or not update.message.text:
-        await update.message.reply_text("❌ Iltimos, matn yuboring.")
+    if not update.effective_message or not update.effective_message.text:
         return WAITING_FOR_CUSTOM_CODE
 
-    code = update.message.text.strip()
+    code = update.effective_message.text.strip()
     if code.startswith("/"):
         code = code[1:]
 
     if not (code.isascii() and code.isdigit()):
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "❌ Kod faqat raqamlardan iborat bo'lishi kerak. Qaytadan kiriting:"
         )
         return WAITING_FOR_CUSTOM_CODE
 
     existing = await get_video(code)
     if existing:
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             f"⚠️ {code} kodi mavjud. Boshqa kod kiriting:"
         )
         return WAITING_FOR_CUSTOM_CODE
 
     context.user_data['code'] = code
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         f"✍️ Kod: <b>{code}</b>\n\nEndi tavsif yozing yoki /skip yuboring:",
         parse_mode="HTML"
     )
@@ -828,64 +829,70 @@ async def addvideo_custom_code(update: Update, context: CallbackContext):
 
 
 async def addvideo_description(update: Update, context: CallbackContext):
-    if not update.message or not update.message.text:
-        await update.message.reply_text(
-            "❌ Iltimos, matn yuboring yoki /skip bosing."
-        )
+    if not update.effective_message or not update.effective_message.text:
         return WAITING_FOR_DESCRIPTION
 
-    description = update.message.text.strip()
+    description = update.effective_message.text.strip()
     file_id = context.user_data.get('file_id')
     code = context.user_data.get('code')
+    file_type = context.user_data.get('file_type', 'video')
 
     if not file_id or not code:
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "❌ Xatolik: video yoki kod topilmadi. Qaytadan /addvideo bosing."
         )
         context.user_data.pop('file_id', None)
         context.user_data.pop('code', None)
+        context.user_data.pop('file_type', None)
         return ConversationHandler.END
 
-    await add_video(code, file_id, description)
-    await update.message.reply_text(
+    await add_video(code, file_id, description, file_type)
+    await update.effective_message.reply_text(
         f"✅ <b>Video saqlandi!</b>\n\n"
         f"🔢 Kod: <code>{code}</code>\n"
-        f"📖 Tavsif: {description}",
+        f"📖 Tavsif: {description}\n"
+        f"📦 Tur: {file_type}",
         parse_mode="HTML"
     )
     context.user_data.pop('file_id', None)
     context.user_data.pop('code', None)
+    context.user_data.pop('file_type', None)
     return ConversationHandler.END
 
 
 async def addvideo_skip(update: Update, context: CallbackContext):
     file_id = context.user_data.get('file_id')
     code = context.user_data.get('code')
+    file_type = context.user_data.get('file_type', 'video')
 
     if not file_id or not code:
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "❌ Xatolik: video yoki kod topilmadi. Qaytadan /addvideo bosing."
         )
         context.user_data.pop('file_id', None)
         context.user_data.pop('code', None)
+        context.user_data.pop('file_type', None)
         return ConversationHandler.END
 
-    await add_video(code, file_id, "")
-    await update.message.reply_text(
+    await add_video(code, file_id, "", file_type)
+    await update.effective_message.reply_text(
         f"✅ <b>Video saqlandi!</b>\n\n"
         f"🔢 Kod: <code>{code}</code>\n"
-        f"📖 Tavsif: yo'q",
+        f"📖 Tavsif: yo'q\n"
+        f"📦 Tur: {file_type}",
         parse_mode="HTML"
     )
     context.user_data.pop('file_id', None)
     context.user_data.pop('code', None)
+    context.user_data.pop('file_type', None)
     return ConversationHandler.END
 
 
 async def cancel(update: Update, context: CallbackContext):
     context.user_data.pop('file_id', None)
     context.user_data.pop('code', None)
-    await update.message.reply_text("❌ Bekor qilindi.")
+    context.user_data.pop('file_type', None)
+    await update.effective_message.reply_text("❌ Bekor qilindi.")
     return ConversationHandler.END
 
 
@@ -919,8 +926,13 @@ async def listvideos(update: Update, context: CallbackContext):
         return
 
     text = "📋 Barcha videolar:\n\n"
-    for code, desc in videos:
-        line = f"🔹 {code} — {desc or 'Tavsifsiz'}\n"
+    for item in videos:
+        if len(item) == 3:
+            code, desc, ftype = item
+        else:
+            code, desc = item
+            ftype = "video"
+        line = f"🔹 {code} — {desc or 'Tavsifsiz'} [{ftype}]\n"
         if len(text) + len(line) > 4000:
             await update.message.reply_text(text)
             text = ""
@@ -940,9 +952,9 @@ async def createref_start(update: Update, context: CallbackContext):
 async def createref_get_name(update: Update, context: CallbackContext):
     if update.effective_user.id != ADMIN_ID:
         return ConversationHandler.END
-    name = update.message.text.strip() if update.message.text else ""
+    name = update.effective_message.text.strip() if update.effective_message.text else ""
     if not name:
-        await update.message.reply_text("❌ Bo'sh bo'lmagan nom kiriting.")
+        await update.effective_message.reply_text("❌ Bo'sh bo'lmagan nom kiriting.")
         return WAITING_REF_NAME
     while True:
         code = secrets.token_hex(3)
@@ -950,7 +962,7 @@ async def createref_get_name(update: Update, context: CallbackContext):
             break
     await create_referral(name, code)
     link = f"https://t.me/{BOT_USERNAME}?start={code}"
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         f"✅ Yangi referal havola yaratildi\n\n"
         f"📌 Nomi: {name}\n"
         f"🔗 Havola: {link}\n"
@@ -1161,26 +1173,54 @@ async def handle_code(update: Update, context: CallbackContext):
         return
 
     video = await get_video(text)
-    if video:
+    if not video:
+        await update.message.reply_text(f"❌ {text} kodli video topilmadi.")
+        return
+
+    # video = (file_id, description, file_type)
+    if len(video) == 3:
+        file_id, description, file_type = video
+    else:
         file_id, description = video
-        caption = f"🎬 Kodi: {text}\n📖 {description}" if description else f"🎬 Kodi: {text}"
-        try:
+        file_type = "video"
+
+    if not file_type:
+        file_type = "video"
+
+    caption = f"🎬 Kodi: {text}\n📖 {description}" if description else f"🎬 Kodi: {text}"
+
+    try:
+        if file_type == "document":
+            await update.message.reply_document(
+                document=file_id, caption=caption, protect_content=True
+            )
+        elif file_type == "animation":
+            await update.message.reply_animation(
+                animation=file_id, caption=caption, protect_content=True
+            )
+        elif file_type == "video_note":
+            await update.message.reply_video_note(
+                video_note=file_id, protect_content=True
+            )
+        else:
             await update.message.reply_video(
                 video=file_id, caption=caption,
                 supports_streaming=True, protect_content=True
             )
-        except Exception as e:
-            print(f"Video yuborish xatosi: {e}")
-            await update.message.reply_text("❌ Video yuborishda xatolik yuz berdi.")
-            return
-        links_msg = (
-            f"📱 Instagram: {INSTAGRAM_URL}\n"
-            f"📣 Kino kanal: {CHANNEL_USERNAME}"
+    except Exception as e:
+        print(f"Video yuborish xatosi: {e}")
+        await update.message.reply_text(
+            "❌ Video yuborishda xatolik yuz berdi.\n"
+            "Iltimos, keyinroq qayta urinib ko'ring."
         )
-        await update.message.reply_text(links_msg)
-        safe_task(send_ad(context.bot, user_id))
-    else:
-        await update.message.reply_text(f"❌ {text} kodli video topilmadi.")
+        return
+
+    links_msg = (
+        f"📱 Instagram: {INSTAGRAM_URL}\n"
+        f"📣 Kino kanal: {CHANNEL_USERNAME}"
+    )
+    await update.message.reply_text(links_msg)
+    safe_task(send_ad(context.bot, user_id))
 
 
 # ======================== Webhook ========================
@@ -1254,15 +1294,9 @@ async def main():
     conv_handler = ConversationHandler(
         entry_points=[
             CommandHandler("addvideo", addvideo_start, filters=private_filter),
-            # /addvideo bilan birga video kelsa ham darhol qabul qilish
-            MessageHandler(
-                (filters.VIDEO | filters.Document.ALL | filters.ANIMATION) & private_filter,
-                addvideo_video
-            )
         ],
         states={
             WAITING_FOR_VIDEO: [
-                # Document.VIDEO o'rniga Document.ALL — katta fayllar mime_type'siz keladi
                 MessageHandler(
                     (filters.VIDEO | filters.Document.ALL | filters.ANIMATION | filters.VIDEO_NOTE) & private_filter,
                     addvideo_video
