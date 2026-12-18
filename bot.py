@@ -814,10 +814,12 @@ async def addvideo_video(update: Update, context: CallbackContext):
 
         await _echo_video(msg, file_id, file_type, code)
         await add_video(code, file_id, description, file_type)
+
+        desc_text = description if description else "yo'q"
         await msg.reply_text(
             f"✅ <b>Video saqlandi!</b>\n\n"
             f"🔢 Kod: <code>{code}</code>\n"
-            f"📖 Tavsif: {description or 'yo\'q'}\n"
+            f"📖 Tavsif: {desc_text}\n"
             f"📦 Tur: {file_type}",
             parse_mode="HTML"
         )
